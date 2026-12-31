@@ -1,0 +1,26 @@
+*{box-sizing:border-box}
+body{margin:0;color:#fff9ec;background:#282454;font:600 18px "Nunito Variable",sans-serif}
+main,.sky,.world,canvas{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+main{background:linear-gradient(#181941,#49418a 32%,#d68cad 58%,#ffc79d 69%,#6964a3)}
+.sky{background:url(/ridge.svg) center bottom /100% 54% no-repeat}
+.moon{position:absolute;right:15%;top:12%;width:9vmin;aspect-ratio:1;border-radius:50%;background:#fff2c8;box-shadow:0 0 45px #ffd49f99,0 0 110px #ffddac88}
+i{position:absolute;width:2px;height:2px;background:white;border-radius:100%;animation:blink 3s ease-in-out infinite alternate}
+i:nth-child(6n){width:12px;height:15px;clip-path:polygon(50% 0,62% 39%,100% 50%,62% 60%,50% 100%,38% 60%,0 50%,38% 40%);background:#ffe5a5}
+@keyframes blink{to{opacity:.28}}
+section{position:absolute;top:5%;height:38%;width:100%;display:grid;place-items:center;text-align:center;pointer-events:none;text-shadow:0 3px 16px #30205080}
+h1,h2,strong{font:600 min(8.2vh,10vw) /1 "Fredoka",sans-serif;margin:0;letter-spacing:-.025em}
+strong{display:block;color:#ffdc91;font-size:min(13vh,18vw);text-shadow:0 .045em #c97871,0 .08em .3em #ffae6766}
+small{display:block;color:#ffdc91;letter-spacing:.22em;font-size:min(1.7vh,3vw);margin-bottom:1em}
+p{font-size:min(2.65vh,4.5vw);line-height:1.35;margin:1em auto 0;width:min(90vw,26em);text-wrap:balance}
+.intro{transition:opacity 1.2s}
+.summit .intro{opacity:0}
+.message,button{animation:rise 1.4s both}
+@keyframes rise{from{opacity:0;transform:translateY(15px)}}
+button{position:absolute;bottom:max(4%,env(safe-area-inset-bottom));left:50%;translate:-50%;border:1px solid #fff7;color:white;background:#27234ac9;border-radius:3em;padding:.5em 1.35em;cursor:pointer;font:800 16px "Nunito Variable";animation-delay:1s}
+button:hover{background:#483b78}
+span{font-size:1.25em;vertical-align:middle;margin-right:.2em}
+.still .world{background:url(/still.svg) center bottom /auto 56% no-repeat}
+.still canvas{display:none}
+noscript{position:absolute;bottom:10%;width:100%;text-align:center}
+@media(max-aspect-ratio:1){.moon{right:7%;top:6%}section{top:8%}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
