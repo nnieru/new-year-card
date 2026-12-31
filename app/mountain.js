@@ -1,3 +1,4 @@
+import {makeNiell} from './niell';
 import * as T from 'three';
 
 export function start(root, phase, fail) {
@@ -50,7 +51,7 @@ export function start(root, phase, fail) {
     const size=(.5+rand()*.8)*(z < -2 && Math.abs(x)<1.4?.78:1);
     g.scale.setScalar(size);
     shape(g,shadow,0,-.05,0,.53,.11,.46);
-    if(i%3===0||z>1.2&&x<1){
+    if(i%3===0||z>trail(x)&&x<1){
       shape(g,0x7179a4,0,0,0,.34,.28,.3);
       shape(g,snow,0,.14,0,.32,.18,.3);
     }else{
@@ -62,52 +63,35 @@ export function start(root, phase, fail) {
       }
     }
   }
-  function hiker(coat,trim){
-    const base=group(scene),body=group(base);
-    shape(base,shadow,0,0,0,.39,.033,.3);
-    shape(body,coat,0,.49,0,.295,.34,.25);
-    shape(body,0x754036,0,.52,-.24,.265,.28,.14);
-    shape(body,0xbf7041,0,.64,-.29,.26,.13,.12);
-    const boots=[],arms=[];
-    for(const s of [-1,1]){
-      const leg=group(body,s*.135,.32,0);
-      boots.push(leg);
-      shape(leg,0x323352,0,-.11,0,.099,.17,.1);
-      shape(leg,0x522e3c,0,-.22,.04,.116,.105,.157);
-      const arm=group(body,s*.25,.65);
-      arms.push(arm);
-      shape(arm,coat,0,-.14,0,.105,.21,.11);
-      shape(arm,trim,0,-.3,0,.097);
-    }
-    shape(body,trim,0,.735,0,.337,.105,.313);
-    shape(body,trim,-.175,.6,.221,.076,.19,.06).rotation.z=-.26;
-    shape(body,0x492434,0,1,-.035,.399,.375,.368);
-    shape(body,0xffbd89,0,.988,.065,.37,.327,.335);
-    for(const s of [-1,1]){
-      shape(body,0x26182b,s*.128,.987,.381,.028,.046,.024);
-      shape(body,0xff7869,s*.217,.928,.327,.056,.03,.023);
-    }
-    shape(body,coat,0,1.26,-.009,.421,.316,.41);
-    shape(body,coat,0,1.17,0,.454,.107,.437);
-    shape(body,0xffefdb,0,1.585,0,.119);
-    return (x,step,k,s)=>{
-      const z=trail(x)*k+s*.08;
-      base.position.set(x,height(x,z)+.018,z);
-      base.rotation.y=k*(PI/2-Math.atan(1.06*cos(x*1.25)))-s*.23;
-      body.position.y=.012*Math.cos(2*step)*k;
-      body.rotation.z=.045*sin(step)*k;
-      boots.forEach((b,i)=>{
-        const angle=step+i*PI;
-        b.rotation.x=sin(angle)*.55*k;
-        const stride=-.22*sin(b.rotation.x);
-        const dx=stride*sin(base.rotation.y),dz=stride*cos(base.rotation.y);
-        b.position.y=.30+height(x+dx,z+dz)-height(x,z)+.11*Math.max(0,cos(angle))*k;
-        arms[i].rotation.x=-b.rotation.x;
-        arms[i].rotation.z=(i?1:-1)*(.16+(1-k)*(1.88+.29*sin(step*2)));
-      });
-    };
+  const {body,head,legs,arms,smile,grin,tongue}=makeNiell(scene,group,shape);
+  const contact=shape(scene,shadow,0,0,0,.35,.03,.24);
+  function walk(x,z,k,t){
+    const step=x*8.8;
+    const facing=k*(1.35-Math.atan(.82*cos(x*1.25)));
+    contact.position.set(x,height(x,z),z);
+    contact.rotation.z=-.096*x;
+    body.position.copy(contact.position);
+    body.position.y+=.018+.018*Math.cos(step*2)*k;
+    body.rotation.y=facing;
+    head.rotation.x=-.2+.046*cos(step)*k;
+    head.rotation.y=-.36*k;
+    grin.visible=t>=10;
+    tongue.visible=grin.visible;
+    smile.visible=!grin.visible;
+    legs.forEach((leg,i)=>{
+      const a=step+i*PI;
+      leg.rotation.x=sin(a)*.55*k;
+      const stride=-.4*sin(leg.rotation.x);
+      const dx=stride*sin(facing)+leg.position.x*cos(facing);
+      const dz=stride*cos(facing)-leg.position.x*sin(facing);
+      leg.position.y=.48+height(x+dx,z+dz)-height(x,z)+.095*Math.max(0,cos(a))*k;
+      const {shoulder,elbow,s}=arms[i];
+      shoulder.rotation.x=-leg.rotation.x*.85;
+      shoulder.rotation.z=s*(.12+(1-k)*1.65);
+      elbow.rotation.z=s*(1-k)*(.59+.31*sin(5*t));
+      elbow.rotation.x=-.25;
+    });
   }
-  const hikers=[hiker(0xe84249,0xffba37),hiker(0x12a7ad,0xffde86)];
   const bursts=Array.from({length:5},(_,j)=>{
     const geometry=new T.BufferGeometry();
     const coords=new T.BufferAttribute(new Float32Array(96*6*3),3);
@@ -143,8 +127,8 @@ export function start(root, phase, fail) {
     const t=(now-begin)/1000;
     const u=Math.min(1,t/10),k=Math.min(1,(1-u)*6);
     const x=-8*(1-u)*(1-u*u),z=trail(x)*k;
-    hikers.forEach((move,i)=>move(x+(i-.5)*1.04,x*10+i*2+Math.max(0,t-10)*1.8,k,i*2-1));
-    const y=height(x,z)+1.6;
+    walk(x,z,k,t);
+    const y=height(x,z)+1.92;
     camera.position.set(x+2*k,y+5,z+12);
     camera.lookAt(x,y,z);
     const next=t<6?'climb':t<13?'summit':'end';
