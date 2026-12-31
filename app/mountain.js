@@ -69,11 +69,12 @@ export function mount(canvas, finish) {
     },
     0xffdfbd,
   );
+  const landscape = new T.Group();
   for (let i = 0; i < 64; i++) {
     const z = 0.25 + i * 0.126,
       x = trail(z) + 0.12 * (i % 2 ? 1 : -1);
     shape(
-      scene,
+      landscape,
       0xc6948a,
       x,
       ground(x, z) + 0.039,
@@ -87,7 +88,7 @@ export function mount(canvas, finish) {
     const x = rand() * 12 - 6,
       z = rand() * 10 - 2;
     if (Math.abs(x - trail(z)) < 1.38 || Math.hypot(x, z) < 1.6) continue;
-    const tree = add(scene, new T.Group(), x, ground(x, z), z);
+    const tree = add(landscape, new T.Group(), x, ground(x, z), z);
     tree.scale.setScalar(0.46 + rand() * 0.85);
     shape(tree, 0xb4bce1, 0, 0, 0, 0.47, 0.12, 0.4);
     shape(tree, 0x704457, 0, 0.19, 0, 0.095, 0.35, 0.095);
@@ -117,6 +118,34 @@ export function mount(canvas, finish) {
       );
     }
   }
+  // Bake the tree transforms once. Small spatial groups let Three.js cull
+  // the far side of the mountain without issuing a draw per tree part.
+  const details = new T.SphereGeometry(1, 8, 6);
+  const batches = new Map();
+  landscape.updateMatrixWorld();
+  landscape.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const [x, , z] = mesh.matrixWorld.elements.slice(12);
+    const geometry = mesh.geometry === sphere ? details : cone;
+    const key = [geometry.id, Math.floor(x / 3), Math.floor(z / 3)].join(":");
+    if (!batches.has(key)) batches.set(key, { geometry, parts: [] });
+    batches.get(key).parts.push(mesh);
+  });
+  const landscapeMaterial = new T.MeshStandardMaterial({ roughness: 1 });
+  for (const { geometry, parts } of batches.values()) {
+    const group = new T.InstancedMesh(
+      geometry,
+      landscapeMaterial,
+      parts.length,
+    );
+    parts.forEach((part, i) => {
+      group.setMatrixAt(i, part.matrixWorld);
+      group.setColorAt(i, part.material.color);
+    });
+    scene.add(group);
+  }
+  batches.clear();
+  landscape.clear();
   const horizon = new T.Group();
   scene.add(horizon);
   for (let i = -9; i <= 9; i++) {
@@ -262,10 +291,17 @@ export function mount(canvas, finish) {
       0.079,
       0.089,
     ).rotation.z = -0.53;
+  // All bursts share the same radial pattern. Animate a transform instead
+  // of rebuilding and uploading each particle buffer on every frame.
+  const sparks = new T.BufferGeometry();
+  const directions = new T.BufferAttribute(new Float32Array(360), 3);
+  for (let j = 0; j < 120; j++) {
+    const a = j * 2.4,
+      r = 0.48 + (0.52 * (j % 13)) / 12;
+    directions.setXYZ(j, r * cos(a), r * sin(a), r * sin(17 * j));
+  }
+  sparks.setAttribute("position", directions);
   const bursts = Array.from({ length: 6 }, (_, i) => {
-    const g = new T.BufferGeometry();
-    const pos = new T.BufferAttribute(new Float32Array(360), 3);
-    g.setAttribute("position", pos);
     const m = new T.PointsMaterial({
       color: [0xffdf82, 0xff99ae, 0x81ffef][i % 3],
       size: 3,
@@ -273,10 +309,10 @@ export function mount(canvas, finish) {
       transparent: true,
       depthWrite: false,
     });
-    const obj = new T.Points(g, m);
+    const obj = new T.Points(sparks, m);
     obj.frustumCulled = false;
     scene.add(obj);
-    return { pos, obj, m };
+    return { obj, m };
   });
   let width, height, start, frame, revealed;
   function resize() {
@@ -294,10 +330,11 @@ export function mount(canvas, finish) {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
     renderer.setSize(innerWidth, innerHeight, false);
-    if (revealed) {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
-    }
+    schedule();
+  }
+  // Only run continuously while walking or celebrating.
+  function schedule() {
+    if (!frame && !closed) frame = requestAnimationFrame(draw);
   }
   const main = canvas.parentElement;
   const hud = document.createElement("div");
@@ -322,68 +359,38 @@ export function mount(canvas, finish) {
     closed = false,
     nextBurst = 9;
   const clips = {};
-  let ready = false,
-    firstFrame = false,
-    complete = 0;
+  let ready = false;
   const loader = main.querySelector(".loader");
-  const status = loader.querySelector("output");
-  const bar = loader.querySelector("i");
   const abort = new AbortController();
-  let timeout;
-  function report() {
-    if (closed) return;
-    complete++;
-    const percent = Math.round((complete / 5) * 100);
-    status.textContent = percent + "%";
-    bar.style.width = percent + "%";
-    if (complete === 5) {
-      clearTimeout(timeout);
-      ready = true;
-      resetInput();
-      sound.hidden = !Object.keys(clips).length;
-      loader.hidden = true;
-      frame = requestAnimationFrame(draw);
-    }
-  }
+  // Sound is optional. A slow connection must never lock the controls.
   async function preload() {
-    loader.hidden = false;
     sound.hidden = true;
-    timeout = setTimeout(() => abort.abort(), 20000);
-    const signal = abort.signal;
+    const { signal } = abort;
     let decoder;
     try {
       decoder = new (
         window.OfflineAudioContext || window.webkitOfflineAudioContext
       )(2, 1, 44100);
-    } catch {}
-    for (const key of ["step", "burst", "snowfall", "cover"]) {
-      const load = async () => {
-        const url =
-          key === "cover" ? "/niell-2027-share.jpg" : "/audio/" + key + ".mp3";
-        const response = await fetch(url, { signal });
-        if (!response.ok) throw Error(url);
-        if (key === "cover") {
-          const img = new Image();
-          img.src = URL.createObjectURL(await response.blob());
-          try {
-            await img.decode();
-          } finally {
-            URL.revokeObjectURL(img.src);
-          }
-        } else {
+    } catch {
+      return;
+    }
+    await Promise.all(
+      ["step", "burst", "snowfall"].map(async (key) => {
+        try {
+          const response = await fetch("/audio/" + key + ".mp3", { signal });
+          if (!response.ok) return;
           const buffer = await decoder.decodeAudioData(
             await response.arrayBuffer(),
           );
-          if (!signal.aborted) clips[key] = buffer;
+          if (closed) return;
+          clips[key] = buffer;
+          sound.hidden = false;
+          if (key === "snowfall" && ctx) emit(key, 0.24, 1, true);
+        } catch {
+          /* Keep the other clips and the hike available. */
         }
-      };
-      const expired = new Promise((resolve) =>
-        signal.addEventListener("abort", resolve, { once: true }),
-      );
-      Promise.race([load(), expired])
-        .catch(() => {})
-        .finally(report);
-    }
+      }),
+    );
   }
   function label() {
     sound.textContent = muted ? "♪ Off" : "♫ On";
@@ -467,6 +474,7 @@ export function mount(canvas, finish) {
       y = originY - e.clientY;
     const len = Math.hypot(x, y),
       scale = Math.max(radius, len);
+    schedule();
     dx = x / scale;
     dy = y / scale;
     knob.style.transform =
@@ -521,12 +529,14 @@ export function mount(canvas, finish) {
       return;
     e.preventDefault();
     keys.add(e.code);
+    schedule();
   });
   on("keyup", (e) => keys.delete(e.code));
   const pressed = (a, b) => Number(keys.has(a) || keys.has(b));
   const clamp = (v) => Math.max(-1, Math.min(1, v));
   function draw(now) {
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    frame = null;
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
     last = now;
     const before = elapsed,
       side = lane;
@@ -543,7 +553,7 @@ export function mount(canvas, finish) {
       );
       elapsed = Math.max(0, Math.min(9, elapsed + up * dt * 1.25));
       lane = 0.49 * clamp((lane + across * dt * 1.08) / 0.49);
-      meter.value = elapsed;
+      if (elapsed !== before) meter.value = elapsed;
       if (elapsed === 9) {
         start = now;
         hud.hidden = true;
@@ -622,34 +632,21 @@ export function mount(canvas, finish) {
     camera.position.set(x + 4, focus + 7, z + 14);
     camera.lookAt(x, focus, z);
     horizon.position.set(x - 2.8, focus - height * 0.68, z);
-    bursts.forEach(({ obj, pos, m }, i) => {
+    bursts.forEach(({ obj, m }, i) => {
       const age = (time - 9 - i * 0.42) % 2.52;
       obj.visible = age >= 0 && age < 1.65;
       if (!obj.visible) return;
-      const center = new T.Vector3(
+      obj.position.set(
         ((i % 2 ? 1 : -1) * (0.38 + 0.17 * (i % 3)) * width) / 2,
         height * (0.16 + 0.085 * (i % 3)),
         -18,
       );
-      obj.position.copy(
-        center.applyQuaternion(camera.quaternion).add(camera.position),
+      obj.position.applyQuaternion(camera.quaternion).add(camera.position);
+      obj.position.y -= age * age * 0.56;
+      obj.scale.setScalar(
+        (1 - Math.exp(-age * 3)) * Math.min(width, height) * 0.19,
       );
       m.opacity = Math.min(1, 1.65 - age);
-      for (let j = 0; j < 120; j++) {
-        const a = j * 2.4,
-          r =
-            (1 - Math.exp(-age * 3)) *
-            (0.48 + (0.52 * (j % 13)) / 12) *
-            Math.min(width, height) *
-            0.19;
-        pos.setXYZ(
-          j,
-          r * cos(a),
-          r * sin(a) - age * age * 0.56,
-          r * sin(17 * j),
-        );
-      }
-      pos.needsUpdate = true;
     });
     if (
       time >= 9.75 &&
@@ -669,13 +666,12 @@ export function mount(canvas, finish) {
       return;
     }
     renderer.render(scene, camera);
-    if (!firstFrame) {
-      firstFrame = true;
-      report();
-      return;
+    if (!ready) {
+      ready = true;
+      loader.hidden = true;
     }
-    if (!ready) return;
-    frame = requestAnimationFrame(draw);
+    if (distance || elapsed === 9) schedule();
+    else last = 0;
   }
   function play() {
     nextBurst = 9;
@@ -684,11 +680,10 @@ export function mount(canvas, finish) {
     hud.hidden = false;
     meter.value = 0;
     canvas.parentElement.removeAttribute("data-year");
-    cancelAnimationFrame(frame);
     revealed = false;
     finish(false);
     start = performance.now();
-    frame = requestAnimationFrame(draw);
+    schedule();
   }
   resize();
   preload();
@@ -698,7 +693,7 @@ export function mount(canvas, finish) {
     play,
     dispose() {
       closed = true;
-      clearTimeout(timeout);
+
       abort.abort();
       listeners.abort();
       hud.remove();
@@ -706,10 +701,13 @@ export function mount(canvas, finish) {
       ctx?.close().catch(() => {});
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", resize);
+      const resources = new Set();
       scene.traverse((o) => {
-        o.geometry?.dispose();
-        o.material?.dispose();
+        if (o.isInstancedMesh) o.dispose();
+        if (o.geometry) resources.add(o.geometry);
+        if (o.material) resources.add(o.material);
       });
+      resources.forEach((resource) => resource.dispose());
       renderer.dispose();
     },
   };
