@@ -219,7 +219,43 @@ export function mount(canvas, finish) {
   oval(skin, 0, 1, 0, 0.113, 0.103, 0.118);
   const head = add(body, new T.Group(), 0, 1.35, 0);
   const face = (...args) => shape(head, ...args);
-  face(skin, 0, 0, 0, 0.449, 0.408, 0.39);
+  // Paint both expressions on the head so the lips follow its silhouette.
+  // On SphereGeometry, the front (+Z) lies at a quarter of the texture width.
+  function expression(open) {
+    const image = document.createElement("canvas");
+    image.width = 512;
+    image.height = 256;
+    const paint = image.getContext("2d");
+    paint.fillStyle = "#" + skin.toString(16);
+    paint.fillRect(0, 0, image.width, image.height);
+    paint.translate(image.width / 4, image.height * 0.66);
+    paint.beginPath();
+    if (open) {
+      paint.ellipse(0, 0, 19, 14, 0, 0, 2 * PI);
+      paint.fillStyle = "#631f32";
+      paint.fill();
+      paint.clip();
+      paint.beginPath();
+      paint.ellipse(0, 11, 12, 7, 0, 0, 2 * PI);
+      paint.fillStyle = "#ff8294";
+      paint.fill();
+    } else {
+      paint.moveTo(-14, -3);
+      paint.quadraticCurveTo(0, 10, 14, -3);
+      paint.lineCap = "round";
+      paint.lineWidth = 4;
+      paint.strokeStyle = "#843f43";
+      paint.stroke();
+    }
+    const map = new T.CanvasTexture(image);
+    map.colorSpace = T.SRGBColorSpace;
+    return map;
+  }
+  const smile = expression(false);
+  const grin = expression(true);
+  const complexion = new T.MeshStandardMaterial({ map: smile });
+  const cheeks = add(head, new T.Mesh(sphere, complexion), 0, 0, 0);
+  cheeks.scale.set(0.449, 0.408, 0.39);
   face(hair, 0, 0.086, -0.115, 0.474, 0.432, 0.393);
   for (const s of [-1, 1]) {
     face(skin, s * 0.442, -0.035, 0, 0.087, 0.113, 0.072);
@@ -247,19 +283,6 @@ export function mount(canvas, finish) {
   }
   face(0x654349, 0, -0.005, 0.437, 0.039, 0.011, 0.011);
   face(0xf6aa81, 0, -0.093, 0.385, 0.028, 0.026, 0.022);
-  const smile = face(
-    0x843f43,
-    0,
-    -0.188,
-    0.355,
-    1,
-    1,
-    1,
-    new T.TorusGeometry(0.104, 0.009, 8, 22, 1.36),
-  );
-  smile.rotation.z = -2.25;
-  const grin = face(0x631f32, 0, -0.19, 0.355, 0.097, 0.068, 0.022);
-  const tongue = face(0xff8294, 0, -0.221, 0.369, 0.058, 0.027, 0.012);
   face(0x482d30, 0, 0.336, -0.005, 0.469, 0.236, 0.425);
   for (let i = 0; i < 4; i++) {
     face(
@@ -456,6 +479,7 @@ export function mount(canvas, finish) {
     lane = 0,
     last = 0,
     stride = 0,
+    gait = 0,
     heading = 0;
   function release() {
     pointer = null;
@@ -569,9 +593,10 @@ export function mount(canvas, finish) {
     const forward = elapsed - before,
       strafe = lane - side;
     const distance = Math.hypot(forward, strafe);
-    const beat = Math.floor(stride / PI);
-    stride += distance * 10;
-    if (distance && Math.floor(stride / PI) !== beat)
+    // A foot lands at the forward limit of its swing.
+    const beat = Math.floor(stride / PI + 0.5);
+    stride += distance * 7;
+    if (distance && Math.floor(stride / PI + 0.5) !== beat)
       emit("step", 0.31, beat % 2 ? 1.06 : 0.95);
     if (time >= nextBurst && time < 15.5) {
       const index = Math.floor((time - 9) / 0.42);
@@ -579,8 +604,13 @@ export function mount(canvas, finish) {
       nextBurst = 9 + (index + 1) * 0.42;
     }
     if (distance) heading = Math.atan2(-strafe, forward);
-    const step = t < 1 && distance ? sin(stride) : 0;
-    body.position.set(x, y + 0.055 + 0.04 * Math.abs(step), z);
+    gait =
+      distance && t < 1
+        ? Math.min(1, gait + dt * 9)
+        : Math.max(0, gait - dt * 7);
+    const step = sin(stride) * gait;
+    const passing = cos(stride) * gait;
+    body.position.set(x, y + 0.055 + 0.024 * passing ** 2, z);
     body.rotation.y =
       (PI + Math.atan(1.42 * cos(z * 1.05)) + heading) * (1 - turn) +
       0.27 * turn;
@@ -605,25 +635,27 @@ export function mount(canvas, finish) {
       }
     }
     body.position.y += 0.56 * lift - 0.077 * bend;
-    body.rotation.z = 0.045 * lift + 0.054 * wave;
+    body.rotation.z = 0.032 * passing + 0.045 * lift + 0.054 * wave;
     head.rotation.z = -0.09 * wave;
     head.rotation.x -= 0.08 * lift;
-    grin.visible = tongue.visible = cheer > 0.4;
-    smile.visible = !grin.visible;
+    complexion.map = cheer > 0.4 ? grin : smile;
     legs.forEach((leg, j) => {
+      const side = j ? 1 : -1;
+      leg.position.y = 0.48 + 0.065 * Math.max(0, -side * passing);
       leg.rotation.x =
-        (j ? 1 : -1) * step * 0.39 + 0.48 * bend + lift * (j ? 0.79 : -0.32);
+        side * step * 0.44 + 0.48 * bend + lift * (j ? 0.79 : -0.32);
       leg.rotation.z = (j ? 1 : -1) * lift * 0.34;
     });
     for (const { shoulder, elbow, s } of arms) {
       const waving = s === 1 ? wave : 0;
       shoulder.rotation.z =
         s * (0.32 + cheer * 1.78 + 0.24 * lift - (s < 0 ? wave * 1.98 : 0));
-      shoulder.rotation.x = -0.06 + s * 0.28 * step;
+      // Counter-swing the arm opposite the leg on the same side.
+      shoulder.rotation.x = -0.06 + 0.24 * gait - s * 0.38 * step;
       elbow.rotation.z =
         s *
         (-0.36 + 0.67 * cheer + waving * (0.46 + 0.52 * sin((time - 12) * 12)));
-      elbow.rotation.x = -0.48 + 0.46 * cheer;
+      elbow.rotation.x = -0.48 + 0.46 * cheer - s * 0.1 * step;
     }
     const pullBack = Math.min(1, Math.max(0, (time - 12.62) / 0.83));
     camera.zoom = 1 + turn * 0.42 - pullBack * 0.52;
@@ -670,12 +702,12 @@ export function mount(canvas, finish) {
       ready = true;
       loader.hidden = true;
     }
-    if (distance || elapsed === 9) schedule();
+    if (distance || gait || elapsed === 9) schedule();
     else last = 0;
   }
   function play() {
     nextBurst = 9;
-    elapsed = lane = stride = heading = 0;
+    elapsed = lane = stride = heading = gait = 0;
     resetInput();
     hud.hidden = false;
     meter.value = 0;
@@ -701,7 +733,7 @@ export function mount(canvas, finish) {
       ctx?.close().catch(() => {});
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", resize);
-      const resources = new Set();
+      const resources = new Set([smile, grin]);
       scene.traverse((o) => {
         if (o.isInstancedMesh) o.dispose();
         if (o.geometry) resources.add(o.geometry);
